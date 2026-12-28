@@ -220,6 +220,7 @@ architecture arch of spu is
    signal FifoOut_Empty       : std_logic;
    
    signal FifoOut_Cnt         : integer range 0 to 32;
+   signal FifoOut_dropRead    : std_logic := '0';
    
    -- Data transfer
    signal ramTransferAddr     : unsigned(18 downto 0);
@@ -1887,6 +1888,7 @@ begin
                      ram_isTransfer  <= '1';
                      ram_rnw         <= '1';
                      ramTransferAddr <= ramTransferAddr + 2;
+                     FifoOut_dropRead <= '0';
                   elsif (FifoIn_Empty = '0') then
                      state           <= RAM_WRITE;
                      ram_request     <= '1';
@@ -1917,9 +1919,11 @@ begin
                when RAM_READ =>
                   if (ram_done = '1') then
                      state       <= RAM_WAIT;
-                     FifoOut_Din <= ram_dataRead;
-                     FifoOut_Wr  <= '1';
-                     FifoOut_Cnt <= FifoOut_Cnt + 1;
+                     if (CNT(5 downto 4) = "11" and FifoOut_dropRead = '0') then
+                        FifoOut_Din <= ram_dataRead;
+                        FifoOut_Wr  <= '1';
+                        FifoOut_Cnt <= FifoOut_Cnt + 1;
+                     end if;
                   end if;
                
                when RAM_WRITE =>
@@ -2399,13 +2403,16 @@ begin
          
          if (dma_read = '1' and FifoOut_Cnt > 0) then
             FifoOut_Cnt <= FifoOut_Cnt - 1;
-            if (state = RAM_READ and ram_done = '1') then
+            if (state = RAM_READ and ram_done = '1' and CNT(5 downto 4) = "11" and FifoOut_dropRead = '0') then
                FifoOut_Cnt <= FifoOut_Cnt;
             end if;
          end if;
          
          if (FifoOut_reset = '1') then
             FifoOut_Cnt <= 0;
+            if (state = RAM_READ) then
+               FifoOut_dropRead <= '1'; -- a read issued before the FIFO was cleared must not refill it
+            end if;
          end if;
          
          if (SPUon = '0') then
