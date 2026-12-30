@@ -966,6 +966,12 @@ begin
             if (poly_drawModeNew = '1') then
                drawMode(8 downto 0) <= poly_drawModeRec(8 downto 0);
                drawMode(11)         <= poly_drawModeRec(11);
+               -- the polygon texpage changes the draw mode like GP0(E1h), so GPUSTAT shows it too (libgpu reads it back)
+               GPUSTAT_TextPageX      <= std_logic_vector(poly_drawModeRec(3 downto 0));
+               GPUSTAT_TextPageY      <= poly_drawModeRec(4);
+               GPUSTAT_Transparency   <= std_logic_vector(poly_drawModeRec(6 downto 5));
+               GPUSTAT_TextPageColors <= std_logic_vector(poly_drawModeRec(8 downto 7));
+               GPUSTAT_TextureDisable <= poly_drawModeRec(11);
             end if;
             
             if (clk2xIndex = '0') then
