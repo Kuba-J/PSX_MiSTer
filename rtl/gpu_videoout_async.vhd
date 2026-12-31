@@ -106,6 +106,9 @@ architecture arch of gpu_videoout_async is
    signal vDisplayEnd                  : integer range 0 to 314;
    signal vDisplayCnt                  : integer range 0 to 314 := 0;
    signal vDisplayMax                  : integer range 0 to 314 := 239;
+   signal displayStarted               : std_logic := '0';
+   signal preStart                     : std_logic := '0';
+   signal holdStart                    : std_logic := '0';
                  
    signal InterlaceFieldN              : std_logic := '0';  
    signal mode480i_1                   : std_logic := '0';  
@@ -258,6 +261,9 @@ begin
       variable interlacedDisplayFieldNew     : std_logic;
       variable nextLineCalc                  : unsigned(8 downto 0);
       variable pal60offset                   : integer range 0 to 128;
+      variable startNew                      : integer range 0 to 1023;
+      variable endNew                        : integer range 0 to 1023;
+      variable startedNew                    : std_logic;
       variable activeLineLSBMuxed            : std_logic;
       variable interlacedDisplayFieldMuxed   : std_logic;
    begin
@@ -279,17 +285,25 @@ begin
             lineMax <= vDisplayEnd - vDisplayStart;
          end if;
          
-         vDisplayStart <= to_integer(videoout_settings.vDisplayRange( 9 downto  0));
-         vDisplayEnd   <= to_integer(videoout_settings.vDisplayRange(19 downto 10));
+         startNew := to_integer(videoout_settings.vDisplayRange( 9 downto  0));
+         endNew   := to_integer(videoout_settings.vDisplayRange(19 downto 10));
          if (videoout_settings.pal60 = '1' and videoout_settings.vDisplayRange(19 downto 10) > 260) then
             pal60offset := to_integer(videoout_settings.vDisplayRange(19 downto 10)) - 260;
             if (pal60offset < to_integer(videoout_settings.vDisplayRange( 9 downto  0))) then
-               vDisplayStart <= to_integer(videoout_settings.vDisplayRange( 9 downto  0)) - pal60offset;
-               vDisplayEnd   <= to_integer(videoout_settings.vDisplayRange(19 downto 10)) - pal60offset;
+               startNew := to_integer(videoout_settings.vDisplayRange( 9 downto  0)) - pal60offset;
+               endNew   := to_integer(videoout_settings.vDisplayRange(19 downto 10)) - pal60offset;
             else
-               vDisplayStart <= 5;
-               vDisplayEnd   <= 260;
+               startNew := 5;
+               endNew   := 260;
             end if;
+         end if;
+         -- display start moved to a line that already passed, right before the picture starts (Ridge Racer Turbo adjust screen):
+         -- keep the old range until this picture ends, otherwise the whole field is lost. The new range applies from the next field.
+         if (preStart = '1' and startNew < vDisplayStart) then
+            holdStart <= '1';
+         elsif (holdStart = '0') then
+            vDisplayStart <= startNew;
+            vDisplayEnd   <= endNew;
          end if;
          
          newLineTrigger <= '0';
@@ -307,6 +321,9 @@ begin
             videoout_reports.GPUSTAT_InterlaceField   <= videoout_ss_in.GPUSTAT_InterlaceField;
             
             vdisp            <= to_integer(unsigned(videoout_ss_in.vdisp));
+            displayStarted   <= not videoout_ss_in.inVsync;
+            preStart         <= '0';
+            holdStart        <= '0';
 
             allowunpause     <= '1';
             unpauseCnt       <= 3;
@@ -417,6 +434,15 @@ begin
                   isVsync := '1';
                end if;
 
+               startedNew := displayStarted;
+               if (vdisp /= 0 and vdispNew = 0) then
+                  startedNew := '0';
+               end if;
+               if (isVsync = '0') then
+                  startedNew := '1';
+               end if;
+               displayStarted <= startedNew;
+
                if (isVsync = '0') then
                   if (videoout_settings.GPUSTAT_VerRes = '1') then
                      if (videoout_reports.interlacedDisplayField = '1') then
@@ -435,6 +461,7 @@ begin
                   if (isVsync = '1') then
                      videoout_request.fetch      <= '0';
                      videoout_reports.irq_VBLANK <= '1';
+                     holdStart                   <= '0';
                      if (mode480i = '1') then 
                         interlacedDisplayFieldNew := not videoout_reports.GPUSTAT_InterlaceField;
                      else 
@@ -485,6 +512,11 @@ begin
                newLineTrigger <= '1';
                
                vdispNew := vdispNew + 1;
+               -- next line starts the picture
+               preStart <= '0';
+               if (vdispNew = vDisplayStart and isVsync = '1' and startedNew = '0') then
+                  preStart <= '1';
+               end if;
                -- GPUSTAT_DrawingOddline in interlaced mode is set 1 line before vsync ends (tested on 7502 PAL console)
                if (mode480i = '1') then
                   if (vdispNew = vDisplayStart or (vDisplayStart = 0 and vdispNew = 1)) then
