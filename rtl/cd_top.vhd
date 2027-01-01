@@ -226,6 +226,7 @@ architecture arch of cd_top is
    signal calcSeekTime              : std_logic := '0';
    signal addSeekTime               : std_logic := '0';
    signal limitDelayTime            : std_logic := '0';
+   signal seekOverlap               : std_logic := '0';
          
    signal currentLBA                : integer range 0 to 524287;        
    signal physicalLBA               : integer range 0 to 524287;        
@@ -1848,6 +1849,7 @@ begin
             
             calcSeekTime  <= '0';
             addSeekTime   <= '0';
+            seekOverlap   <= '0';
             
             allow_speedhack <= '0';
             Xa_playing      <= '0';
@@ -2114,7 +2116,13 @@ begin
                      driveDelay     <= driveREADSPEED - 2 + driveDelay;
                      limitDelayTime <= '1';
                   elsif (driveState = DRIVE_SPEEDCHANGEORTOCREAD and (seekOnDiskPlay = '0' and playAfterSeek = '0')) then
-                     driveDelay <= driveREADSPEED - 2 + driveDelay;
+                     if (internalStatus(1) = '1') then
+                        -- with the motor on, the seek overlaps with the speed change or TOC read, the longer one counts (as in DuckStation, verified on hardware)
+                        driveDelay  <= driveDelay;
+                        seekOverlap <= '1';
+                     else
+                        driveDelay <= driveREADSPEED - 2 + driveDelay;
+                     end if;
                   end if; 
                end if;
                
@@ -2147,7 +2155,12 @@ begin
             end if;
             
             if (addSeekTime = '1') then
-               if (limitDelayTime = '1' and (driveDelay + driveREADSPEED * seekTimeMul) > 22880000) then -- max seek time
+               seekOverlap <= '0';
+               if (seekOverlap = '1') then
+                  if (driveDelay < driveREADSPEED * seekTimeMul) then
+                     driveDelay <= driveREADSPEED * seekTimeMul;
+                  end if;
+               elsif (limitDelayTime = '1' and (driveDelay + driveREADSPEED * seekTimeMul) > 22880000) then -- max seek time
                   driveDelay <= 22880000;
                else
                   driveDelay <= driveDelay + driveREADSPEED * seekTimeMul;
@@ -2325,9 +2338,9 @@ begin
                   elsif (driveState /= DRIVE_SEEKIMPLICIT) then
                      -- todo: add time? for now just set new time, it's very long anyway
                      if (newMode(7) = '1') then
-                        driveDelay     <= 27095040; -- 80%
+                        driveDelay     <= 22353408; -- 0.66 s to double speed (SCPH-5501: SeekL right after the change 603-726 ms)
                      else
-                        driveDelay     <= 33868800; -- 44100 * 0x300; -- 100%
+                        driveDelay     <= 19982592; -- 0.59 s to single speed (SCPH-5501: SeekL right after the change 517-659 ms)
                      end if;
                      if (driveState = DRIVE_IDLE) then
                         driveState <= DRIVE_SPEEDCHANGEORTOCREAD;
